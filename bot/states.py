@@ -1,0 +1,5 @@
+NAME, PHONE, EMAIL, Q1, Q2 = range(5)
+
+ADMIN_MENU = range(1)
+ADMIN_EDIT_KEY, ADMIN_EDIT_VALUE = range(10, 12)
+ADMIN_ADD_TICKET = range(20, 21)
