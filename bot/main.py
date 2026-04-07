@@ -64,10 +64,12 @@ def build_app() -> Application:
                 CallbackQueryHandler(admin_callback, pattern="^admin:"),
             ],
             ADMIN_EDIT_VALUE: [
+                MessageHandler(filters.PHOTO, admin_receive_edit_value),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, admin_receive_edit_value),
                 CallbackQueryHandler(admin_callback, pattern="^admin:"),
             ],
             ADMIN_ADD_TICKET: [
+                MessageHandler(filters.PHOTO, admin_receive_ticket),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, admin_receive_ticket),
                 CallbackQueryHandler(admin_callback, pattern="^admin:"),
             ],

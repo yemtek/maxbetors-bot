@@ -20,6 +20,9 @@ ADMIN_EDIT_VALUE = 11
 ADMIN_ADD_TICKET = 20
 ADMIN_REMOVE_TICKET = 21
 
+# Settings keys that accept an image (photo or URL)
+IMAGE_KEYS = {"fixed_ticket_teaser_image", "free_trial_teaser_image"}
+
 
 def admin_only(func):
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
@@ -42,7 +45,7 @@ def admin_only(func):
 async def admin_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("✏️ Edit Bot Texts", callback_data="admin:edit_texts")],
-        [InlineKeyboardButton("🔗 Edit Links", callback_data="admin:edit_links")],
+        [InlineKeyboardButton("🖼️ Edit Links & Images", callback_data="admin:edit_links")],
         [InlineKeyboardButton("🎟️ Manage Tickets", callback_data="admin:tickets")],
         [InlineKeyboardButton("📋 Recent Registrations", callback_data="admin:registrations")],
         [InlineKeyboardButton("❌ Close", callback_data="admin:close")],
@@ -80,14 +83,21 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         key = action.split("admin:edit:")[1]
         context.user_data["edit_key"] = key
         current = get_all_settings().get(key, "")
-        await query.message.reply_text(
-            f"✏️ Editing: `{key}`\n\nCurrent value:\n_{current}_\n\nSend the new value:",
-            parse_mode="Markdown",
-        )
+        if key in IMAGE_KEYS:
+            prompt = (
+                f"🖼️ Editing: `{key}`\n\n"
+                "Send a *photo* directly, or send a URL as text:"
+            )
+        else:
+            short = current[:200] + ("..." if len(current) > 200 else "")
+            prompt = f"✏️ Editing: `{key}`\n\nCurrent value:\n_{short}_\n\nSend the new value:"
+        await query.message.reply_text(prompt, parse_mode="Markdown")
         return ADMIN_EDIT_VALUE
     elif action == "admin:add_ticket":
         await query.message.reply_text(
-            "🖼️ Send me the *URL* of the ticket image to add to the pool:",
+            "🖼️ *Add Ticket Image*\n\n"
+            "Send a *photo* directly from your phone/gallery,\n"
+            "or send an image *URL* as text.",
             parse_mode="Markdown",
         )
         return ADMIN_ADD_TICKET
@@ -122,15 +132,17 @@ async def show_text_settings(query, context) -> int:
 
 
 async def show_link_settings(query, context) -> int:
-    link_keys = ["tg_channel_link", "video_link", "app_link", "whatsapp_link",
-                 "admin_dm_link", "fixed_ticket_teaser_image", "free_trial_teaser_image"]
+    link_keys = ["tg_channel_link", "video_link", "app_link", "whatsapp_link", "admin_dm_link"]
+    image_keys_list = ["fixed_ticket_teaser_image", "free_trial_teaser_image"]
     buttons = [
         [InlineKeyboardButton(f"🔗 {k}", callback_data=f"admin:edit:{k}")]
         for k in link_keys
     ]
+    for k in image_keys_list:
+        buttons.append([InlineKeyboardButton(f"🖼️ {k}", callback_data=f"admin:edit:{k}")])
     buttons.append([InlineKeyboardButton("⬅️ Back", callback_data="admin:back")])
     await query.message.reply_text(
-        "🔗 *Edit Links & Images*\n\nChoose which link/URL to edit:",
+        "🔗 *Edit Links & Images*\n\nFor teaser images, you can send a photo directly.",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup(buttons),
     )
@@ -144,12 +156,13 @@ async def show_tickets(query, context) -> int:
 
     if tickets:
         for t in tickets:
-            lines.append(f"• ID `{t['id']}`: {t['image_url'][:50]}...")
+            label = t['image_url'][:40] + "..." if len(t['image_url']) > 40 else t['image_url']
+            lines.append(f"• ID `{t['id']}`: `{label}`")
             buttons.append([
                 InlineKeyboardButton(f"🗑️ Remove #{t['id']}", callback_data=f"admin:remove_ticket:{t['id']}")
             ])
     else:
-        lines.append("_No tickets in the pool._")
+        lines.append("_No tickets in the pool yet._")
 
     buttons.append([InlineKeyboardButton("➕ Add Ticket Image", callback_data="admin:add_ticket")])
     buttons.append([InlineKeyboardButton("⬅️ Back", callback_data="admin:back")])
@@ -185,7 +198,7 @@ async def show_registrations(query, context) -> int:
 
 
 # ──────────────────────────────────────────────
-# Edit Value State
+# Edit Value State — handles text AND photos
 # ──────────────────────────────────────────────
 
 @admin_only
@@ -195,6 +208,23 @@ async def admin_receive_edit_value(update: Update, context: ContextTypes.DEFAULT
         await update.message.reply_text("Error: no key selected. Use /admin to restart.")
         return ConversationHandler.END
 
+    # Photo sent for an image setting
+    if update.message.photo:
+        if key not in IMAGE_KEYS:
+            await update.message.reply_text(
+                "⚠️ This field only accepts text. Please send a text value."
+            )
+            return ADMIN_EDIT_VALUE
+        file_id = update.message.photo[-1].file_id  # largest resolution
+        set_setting(key, file_id)
+        await update.message.reply_text(
+            f"✅ `{key}` updated with your photo!",
+            parse_mode="Markdown",
+        )
+        context.user_data.pop("edit_key", None)
+        return await _back_to_admin(update, context)
+
+    # Text value (URL or plain text)
     new_value = update.message.text.strip()
     set_setting(key, new_value)
     await update.message.reply_text(
@@ -206,22 +236,42 @@ async def admin_receive_edit_value(update: Update, context: ContextTypes.DEFAULT
 
 
 # ──────────────────────────────────────────────
-# Add Ticket State
+# Add Ticket State — handles photo AND URL text
 # ──────────────────────────────────────────────
 
 @admin_only
 async def admin_receive_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    url = update.message.text.strip()
-    if not url.startswith("http"):
-        await update.message.reply_text("Please send a valid URL starting with http:// or https://")
-        return ADMIN_ADD_TICKET
+    # Photo sent directly
+    if update.message.photo:
+        file_id = update.message.photo[-1].file_id
+        ticket = add_ticket(file_id)
+        await update.message.reply_text(
+            f"✅ Ticket photo added with ID `{ticket.get('id', '?')}`!",
+            parse_mode="Markdown",
+        )
+        return await _back_to_admin(update, context)
 
-    ticket = add_ticket(url)
+    # URL sent as text
+    if update.message.text:
+        url = update.message.text.strip()
+        if not url.startswith("http"):
+            await update.message.reply_text(
+                "⚠️ Please send a *photo* directly, or a valid URL starting with http:// or https://",
+                parse_mode="Markdown",
+            )
+            return ADMIN_ADD_TICKET
+        ticket = add_ticket(url)
+        await update.message.reply_text(
+            f"✅ Ticket URL added with ID `{ticket.get('id', '?')}`!",
+            parse_mode="Markdown",
+        )
+        return await _back_to_admin(update, context)
+
     await update.message.reply_text(
-        f"✅ Ticket added with ID `{ticket.get('id', '?')}`!",
+        "⚠️ Please send a *photo* or a URL.",
         parse_mode="Markdown",
     )
-    return await _back_to_admin(update, context)
+    return ADMIN_ADD_TICKET
 
 
 async def _back_to_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
