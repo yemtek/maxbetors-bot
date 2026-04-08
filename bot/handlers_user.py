@@ -128,10 +128,11 @@ async def section_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 async def _show_fixed_congrats(query, context: ContextTypes.DEFAULT_TYPE) -> int:
-    """Send congrats + UNLOCK BETSLIP for returning fixed-ticket users."""
-    congrats = get_setting("fixed_congrats_text", "Registration complete! Tap UNLOCK BETSLIP.")
+    """Send congrats + direct WhatsApp/DM link for returning fixed-ticket users."""
+    congrats = get_setting("fixed_congrats_text", "Registration complete! Tap below to contact admin.")
+    whatsapp_link = get_setting("whatsapp_link", "https://wa.me/1234567890")
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔓 UNLOCK BETSLIP", callback_data="unlock:betslip")]
+        [InlineKeyboardButton("📲 Contact Admin Now", url=whatsapp_link)]
     ])
     await query.message.reply_text(congrats, parse_mode="Markdown", reply_markup=keyboard)
     return ConversationHandler.END
@@ -321,9 +322,10 @@ async def complete_fixed_registration(update: Update, context: ContextTypes.DEFA
 
     await notify_admin(context, user, context.user_data, "Fixed Ticket")
 
-    congrats = get_setting("fixed_congrats_text", "Registration complete! Tap UNLOCK BETSLIP.")
+    congrats = get_setting("fixed_congrats_text", "Registration complete! Tap below to contact admin.")
+    whatsapp_link = get_setting("whatsapp_link", "https://wa.me/1234567890")
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔓 UNLOCK BETSLIP", callback_data="unlock:betslip")]
+        [InlineKeyboardButton("📲 Contact Admin Now", url=whatsapp_link)]
     ])
     await update.message.reply_text(congrats, parse_mode="Markdown", reply_markup=keyboard)
     return ConversationHandler.END
@@ -394,9 +396,9 @@ async def unlock_betslip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except Exception:
         pass
 
-    admin_link = get_setting("admin_dm_link", "https://t.me/yourusername")
+    whatsapp_link = get_setting("whatsapp_link", "https://wa.me/1234567890")
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📩 Review Betslip with Admin", url=admin_link)]
+        [InlineKeyboardButton("📩 Review Betslip with Admin", url=whatsapp_link)]
     ])
     review_text = get_setting(
         "review_text",
