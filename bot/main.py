@@ -1,9 +1,11 @@
 import logging
 import os
 from telegram import Update
+from telegram.error import Conflict
 from telegram.ext import (
     Application,
     CommandHandler,
+    ContextTypes,
     MessageHandler,
     CallbackQueryHandler,
     ConversationHandler,
@@ -87,6 +89,13 @@ def build_app() -> Application:
     return app
 
 
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if isinstance(context.error, Conflict):
+        logger.warning("Conflict: another bot instance was running. This instance is now active.")
+    else:
+        logger.error(f"Unhandled error: {context.error}", exc_info=context.error)
+
+
 def main() -> None:
     logger.info("Seeding default settings...")
     try:
@@ -97,7 +106,11 @@ def main() -> None:
 
     logger.info("Starting Telegram bot...")
     app = build_app()
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    app.add_error_handler(error_handler)
+    app.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=True,
+    )
 
 
 if __name__ == "__main__":

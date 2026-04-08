@@ -80,6 +80,20 @@ def update_ticket_shown(reg_id: int, ticket_shown: str) -> None:
     ).eq("id", reg_id).execute()
 
 
+def get_registration_by_user(user_id: str) -> dict | None:
+    """Return the most recent registration for a user, or None if not found."""
+    res = (
+        get_client()
+        .table("registrations")
+        .select("id,user_id,name,phone,email,type,ticket_shown")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    return res.data[0] if res.data else None
+
+
 def get_recent_registrations(limit: int = 10) -> list:
     res = (
         get_client()

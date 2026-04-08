@@ -10,6 +10,7 @@ from telegram.ext import (
 )
 from bot.database import (
     get_setting, save_registration, get_random_ticket, update_ticket_shown,
+    get_registration_by_user,
 )
 from bot.states import NAME, PHONE, EMAIL, Q1, Q2
 
@@ -18,11 +19,41 @@ ADMIN_ID = int(os.environ["ADMIN_ID"])
 
 
 # ──────────────────────────────────────────────
+# Helpers
+# ──────────────────────────────────────────────
+
+def _load_existing_reg(context: ContextTypes.DEFAULT_TYPE, user_id: str) -> dict | None:
+    """Look up and cache the user's existing registration in user_data."""
+    if "existing_reg" not in context.user_data:
+        try:
+            context.user_data["existing_reg"] = get_registration_by_user(str(user_id))
+        except Exception as e:
+            logger.warning(f"Could not fetch registration for {user_id}: {e}")
+            context.user_data["existing_reg"] = None
+    return context.user_data["existing_reg"]
+
+
+def _seed_user_data_from_reg(context: ContextTypes.DEFAULT_TYPE, reg: dict) -> None:
+    """Populate user_data from an existing registration record."""
+    context.user_data["name"] = reg.get("name", "")
+    context.user_data["phone"] = reg.get("phone", "")
+    context.user_data["email"] = reg.get("email", "")
+    context.user_data["reg_id"] = reg.get("id")
+
+
+# ──────────────────────────────────────────────
 # Start / Main Menu
 # ──────────────────────────────────────────────
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    context.user_data.clear()
+    # Reset per-session state but preserve existing_reg so we re-check DB only once
+    context.user_data.pop("section", None)
+    context.user_data.pop("existing_reg", None)   # force fresh DB check on /start
+
+    # Pre-fetch the registration so section_callback can act immediately
+    user_id = str(update.effective_user.id)
+    _load_existing_reg(context, user_id)
+
     welcome = get_setting("welcome_text", "Welcome!")
     await update.message.reply_text(welcome, parse_mode="Markdown")
     await send_fixed_section(update, context)
@@ -64,14 +95,31 @@ async def send_free_section(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 # ──────────────────────────────────────────────
-# Section Selection
+# Section Selection — with persistent registration check
 # ──────────────────────────────────────────────
 
 async def section_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+
     section = query.data.split(":")[1]
     context.user_data["section"] = section
+
+    user_id = str(query.from_user.id)
+    existing = _load_existing_reg(context, user_id)
+
+    if existing:
+        # User is already registered — load their data and skip all registration questions
+        _seed_user_data_from_reg(context, existing)
+
+        if section == "fixed":
+            # Jump straight to the congrats + unlock button
+            return await _show_fixed_congrats(query, context)
+        else:
+            # Jump straight to tasks (skip name/phone/email/questionnaire)
+            return await _show_free_tasks(query, context)
+
+    # ── New user: start registration ──
     await query.message.reply_text(
         "📝 Let's get you registered!\n\nFirst, what is your *Full Name*?",
         parse_mode="Markdown",
@@ -79,8 +127,39 @@ async def section_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     return NAME
 
 
+async def _show_fixed_congrats(query, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Send congrats + UNLOCK BETSLIP for returning fixed-ticket users."""
+    congrats = get_setting("fixed_congrats_text", "Registration complete! Tap UNLOCK BETSLIP.")
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔓 UNLOCK BETSLIP", callback_data="unlock:betslip")]
+    ])
+    await query.message.reply_text(congrats, parse_mode="Markdown", reply_markup=keyboard)
+    return ConversationHandler.END
+
+
+async def _show_free_tasks(query, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Send tasks + T&C for returning free-trial users (skip registration)."""
+    tg_link = get_setting("tg_channel_link", "https://t.me/yourchannel")
+    video_link = get_setting("video_link", "https://youtu.be/example")
+    app_link = get_setting("app_link", "https://example.com/app")
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Join Telegram Channel", url=tg_link)],
+        [InlineKeyboardButton("🎥 Watch Video", url=video_link)],
+        [InlineKeyboardButton("📲 Download App", url=app_link)],
+        [InlineKeyboardButton("✅ I've Completed All Steps", callback_data="tasks:done")],
+    ])
+    await query.message.reply_text(
+        "🎯 *Almost there!*\n\n"
+        "Complete these 3 quick steps to claim your Free Trial:",
+        parse_mode="Markdown",
+        reply_markup=keyboard,
+    )
+    return Q2
+
+
 # ──────────────────────────────────────────────
-# Registration Flow
+# Registration Flow — only reached for new users
 # ──────────────────────────────────────────────
 
 async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -208,6 +287,17 @@ async def terms_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         return ConversationHandler.END
 
+    # Check if this is a returning user (already registered) accepting T&C
+    existing = context.user_data.get("existing_reg")
+    if existing:
+        # They already have a registration — just show congrats + unlock
+        congrats = get_setting("congratulations_text", "Congratulations! Tap UNLOCK BETSLIP.")
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔓 UNLOCK BETSLIP", callback_data="unlock:betslip")]
+        ])
+        await query.message.reply_text(congrats, parse_mode="Markdown", reply_markup=keyboard)
+        return ConversationHandler.END
+
     return await complete_free_registration(query, context)
 
 
@@ -226,6 +316,8 @@ async def complete_fixed_registration(update: Update, context: ContextTypes.DEFA
     )
     context.user_data["reg_id"] = reg.get("id")
     context.user_data["reg_type"] = "fixed"
+    # Cache the new registration so re-entry is immediate from now on
+    context.user_data["existing_reg"] = reg
 
     await notify_admin(context, user, context.user_data, "Fixed Ticket")
 
@@ -248,6 +340,8 @@ async def complete_free_registration(query, context: ContextTypes.DEFAULT_TYPE) 
     )
     context.user_data["reg_id"] = reg.get("id")
     context.user_data["reg_type"] = "free_trial"
+    # Cache the new registration so re-entry is immediate from now on
+    context.user_data["existing_reg"] = reg
 
     await notify_admin(context, user, context.user_data, "Free Trial")
 
