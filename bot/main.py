@@ -1,5 +1,6 @@
 import logging
 import os
+import time
 from telegram import Update
 from telegram.error import Conflict
 from telegram.ext import (
@@ -22,6 +23,7 @@ from bot.handlers_admin import (
 )
 from bot.states import NAME, PHONE, EMAIL, Q1, Q2
 from bot.defaults import seed_defaults
+from bot.database import get_client  # eager global init
 
 logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -29,10 +31,50 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+ADMIN_ID = int(os.environ["ADMIN_ID"])
+
+
+# ──────────────────────────────────────────────
+# Admin Heartbeat callbacks
+# ──────────────────────────────────────────────
+
+async def on_startup(app: Application) -> None:
+    """Notify admin every time the bot comes online."""
+    try:
+        await app.bot.send_message(
+            chat_id=ADMIN_ID,
+            text="🚀 Maxbetors Bot is now ONLINE and monitoring users.",
+        )
+        logger.info("Admin startup notification sent.")
+    except Exception as e:
+        logger.warning(f"Could not send startup notification: {e}")
+
+
+async def on_shutdown(app: Application) -> None:
+    """Notify admin when the bot goes offline (clean stop or crash)."""
+    try:
+        await app.bot.send_message(
+            chat_id=ADMIN_ID,
+            text="⚠️ Bot is going OFFLINE. Please check PythonAnywhere dashboard.",
+        )
+        logger.info("Admin shutdown notification sent.")
+    except Exception as e:
+        logger.warning(f"Could not send shutdown notification: {e}")
+
+
+# ──────────────────────────────────────────────
+# Application builder
+# ──────────────────────────────────────────────
 
 def build_app() -> Application:
     token = os.environ["TELEGRAM_BOT_TOKEN"]
-    app = Application.builder().token(token).build()
+    app = (
+        Application.builder()
+        .token(token)
+        .post_init(on_startup)
+        .post_shutdown(on_shutdown)
+        .build()
+    )
 
     # ── Registration ConversationHandler ──
     reg_conv = ConversationHandler(
@@ -90,6 +132,10 @@ def build_app() -> Application:
     return app
 
 
+# ──────────────────────────────────────────────
+# Error handler
+# ──────────────────────────────────────────────
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     if isinstance(context.error, Conflict):
         logger.warning("Conflict: another bot instance was running. This instance is now active.")
@@ -97,21 +143,51 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         logger.error(f"Unhandled error: {context.error}", exc_info=context.error)
 
 
+# ──────────────────────────────────────────────
+# Entry point — persistent reconnect loop
+# ──────────────────────────────────────────────
+
 def main() -> None:
+    # ── Eager Supabase init so the client is ready before any user hits ──
+    logger.info("Initialising Supabase connection...")
+    try:
+        get_client()
+        logger.info("Supabase connected.")
+    except Exception as e:
+        logger.warning(f"Supabase init warning: {e}")
+
+    # ── Seed default settings ──
     logger.info("Seeding default settings...")
     try:
         seed_defaults()
         logger.info("Default settings seeded.")
     except Exception as e:
-        logger.warning(f"Could not seed defaults (Supabase may not be ready): {e}")
+        logger.warning(f"Could not seed defaults: {e}")
 
     logger.info("Starting Telegram bot...")
-    app = build_app()
-    app.add_error_handler(error_handler)
-    app.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=True,
-    )
+
+    while True:
+        try:
+            app = build_app()
+            app.add_error_handler(error_handler)
+            app.run_polling(
+                allowed_updates=Update.ALL_TYPES,
+                drop_pending_updates=True,
+                timeout=30,          # 30-second long-poll for PythonAnywhere
+            )
+            # run_polling() returned cleanly (SIGTERM / SIGINT) — exit the loop
+            logger.info("Bot stopped cleanly.")
+            break
+        except (KeyboardInterrupt, SystemExit):
+            logger.info("Bot received stop signal. Exiting.")
+            break
+        except Exception as e:
+            logger.error(
+                f"Bot crashed unexpectedly: {e}. "
+                "Waiting 10 seconds before reconnecting...",
+                exc_info=True,
+            )
+            time.sleep(10)
 
 
 if __name__ == "__main__":
