@@ -10,7 +10,7 @@ from telegram.ext import (
 )
 from bot.database import (
     get_setting, save_registration, get_random_ticket, update_ticket_shown,
-    get_registration_by_user,
+    get_registration_by_user, get_recent_user_ticket, save_user_ticket,
 )
 from bot.states import NAME, PHONE, EMAIL, Q1, Q2
 
@@ -363,16 +363,30 @@ async def unlock_betslip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     query = update.callback_query
     await query.answer("🔓 Unlocking your betslip...", show_alert=False)
 
-    ticket = get_random_ticket()
-    if not ticket:
-        await query.message.reply_text(
-            "⚠️ No betslips available right now. Please contact admin.",
-        )
-        return
+    user_id = str(query.from_user.id)
 
-    image_url = ticket["image_url"]
-    ticket_ref = f"ticket#{ticket['id']}"
+    # ── Ticket Lock: check for an existing assignment within the last 24 hours ──
+    locked = get_recent_user_ticket(user_id)
 
+    if locked:
+        # Show the same ticket they were assigned previously
+        image_url = locked["image_url"]
+        ticket_ref = f"ticket#{locked['ticket_id']}"
+        logger.info(f"User {user_id} shown locked ticket {ticket_ref}")
+    else:
+        # No active lock — pick a fresh random ticket and record the assignment
+        ticket = get_random_ticket()
+        if not ticket:
+            await query.message.reply_text(
+                "⚠️ No betslips available right now. Please contact admin.",
+            )
+            return
+        image_url = ticket["image_url"]
+        ticket_ref = f"ticket#{ticket['id']}"
+        save_user_ticket(user_id, ticket["id"], image_url)
+        logger.info(f"User {user_id} assigned new ticket {ticket_ref}")
+
+    # Log the ticket against the registration record
     reg_id = context.user_data.get("reg_id")
     if reg_id:
         update_ticket_shown(reg_id, ticket_ref)

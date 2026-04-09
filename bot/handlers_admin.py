@@ -8,7 +8,7 @@ from telegram.ext import ContextTypes, ConversationHandler
 from bot.database import (
     get_all_settings, set_setting,
     get_all_tickets, add_ticket, remove_ticket,
-    get_recent_registrations,
+    get_recent_registrations, clear_user_ticket,
 )
 
 logger = logging.getLogger(__name__)
@@ -286,3 +286,39 @@ async def _back_to_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def admin_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.message.reply_text("Admin session closed. Use /admin to reopen.")
     return ConversationHandler.END
+
+
+# ──────────────────────────────────────────────
+# /cleartick — Admin manually resets a user's ticket lock
+# ──────────────────────────────────────────────
+
+@admin_only
+async def admin_clear_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Usage: /cleartick <telegram_user_id>"""
+    args = context.args
+    if not args:
+        await update.message.reply_text(
+            "Usage: `/cleartick <telegram_user_id>`\n\n"
+            "Example: `/cleartick 123456789`\n\n"
+            "This resets the 24-hour ticket lock for that user so they receive a fresh ticket next time.",
+            parse_mode="Markdown",
+        )
+        return
+
+    target_id = args[0].strip()
+    try:
+        deleted = clear_user_ticket(target_id)
+        if deleted > 0:
+            await update.message.reply_text(
+                f"✅ Ticket lock cleared for user `{target_id}`.\n"
+                f"They will receive a fresh random ticket on their next unlock.",
+                parse_mode="Markdown",
+            )
+        else:
+            await update.message.reply_text(
+                f"ℹ️ No active ticket lock found for user `{target_id}`.",
+                parse_mode="Markdown",
+            )
+    except Exception as e:
+        logger.error(f"Error clearing ticket for {target_id}: {e}")
+        await update.message.reply_text(f"⚠️ Error: {e}")

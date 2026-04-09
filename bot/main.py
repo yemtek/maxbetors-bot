@@ -17,7 +17,7 @@ from bot.handlers_user import (
 )
 from bot.handlers_admin import (
     admin_start, admin_callback, admin_receive_edit_value,
-    admin_receive_ticket, admin_cancel,
+    admin_receive_ticket, admin_cancel, admin_clear_ticket,
     ADMIN_MAIN, ADMIN_EDIT_VALUE, ADMIN_ADD_TICKET,
 )
 from bot.states import NAME, PHONE, EMAIL, Q1, Q2
@@ -85,6 +85,7 @@ def build_app() -> Application:
     app.add_handler(reg_conv)
     app.add_handler(admin_conv)
     app.add_handler(CallbackQueryHandler(unlock_betslip, pattern="^unlock:betslip$"))
+    app.add_handler(CommandHandler("cleartick", admin_clear_ticket))
 
     return app
 

@@ -94,6 +94,48 @@ def get_registration_by_user(user_id: str) -> dict | None:
     return res.data[0] if res.data else None
 
 
+def get_recent_user_ticket(user_id: str) -> dict | None:
+    """Return the ticket assigned to this user in the last 24 hours, or None."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    res = (
+        get_client()
+        .table("user_tickets")
+        .select("id,user_id,ticket_id,image_url,assigned_at")
+        .eq("user_id", user_id)
+        .gte("assigned_at", cutoff)
+        .order("assigned_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    return res.data[0] if res.data else None
+
+
+def save_user_ticket(user_id: str, ticket_id: int, image_url: str) -> dict:
+    """Assign a ticket to a user, replacing any old assignment."""
+    client = get_client()
+    # Remove any previous assignments for this user so only one record exists
+    client.table("user_tickets").delete().eq("user_id", user_id).execute()
+    res = client.table("user_tickets").insert({
+        "user_id": user_id,
+        "ticket_id": ticket_id,
+        "image_url": image_url,
+    }).execute()
+    return res.data[0] if res.data else {}
+
+
+def clear_user_ticket(user_id: str) -> int:
+    """Admin: delete all ticket assignments for a user. Returns rows deleted."""
+    res = (
+        get_client()
+        .table("user_tickets")
+        .delete()
+        .eq("user_id", user_id)
+        .execute()
+    )
+    return len(res.data) if res.data else 0
+
+
 def get_recent_registrations(limit: int = 10) -> list:
     res = (
         get_client()
