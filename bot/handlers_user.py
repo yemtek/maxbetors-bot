@@ -369,10 +369,14 @@ async def unlock_betslip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     locked = get_recent_user_ticket(user_id)
 
     if locked:
-        # Show the same ticket they were assigned previously
-        image_url = locked["image_url"]
-        ticket_ref = f"ticket#{locked['ticket_id']}"
-        logger.info(f"User {user_id} shown locked ticket {ticket_ref}")
+        # Already viewed today — block with a popup alert, do not show image
+        await query.answer(
+            "❌ You have already viewed your betslip for today! "
+            "Upgrade to VIP for unlimited access.",
+            show_alert=True,
+        )
+        return
+
     else:
         # No active lock — pick a fresh random ticket and record the assignment
         ticket = get_random_ticket()
